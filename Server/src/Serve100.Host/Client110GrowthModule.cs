@@ -15,6 +15,8 @@ namespace Serve100.Host;
 /// </summary>
 public static partial class Client110GrowthModule
 {
+    internal const string OptionGrowthSucceeded = "Client110OptionGrowthSucceeded";
+
     public static Dictionary<ushort, IFrameHandler> BuildCommandHandlers(
         Func<LocalBattlePassDefinition?>? battlePass = null)
     {
@@ -114,6 +116,12 @@ public static partial class Client110GrowthModule
                     IsEquipmentLottery: true);
                 break;
             case 344: // 0x158: arg0 = (listFlag << 16) | targetSlot, arg1 = (optSlot << 16) | newOptionId
+                if ((dto.Argument0 >> 16) > byte.MaxValue || (dto.Argument1 >> 16) > 3 || (dto.Argument1 & 0xFFFF) == 0)
+                {
+                    await Client110FestivalItemsModule.SendAckAsync(context, Client110FestivalItemsPackets.ItemActionOpcode, sequence,
+                        LocalQuestTicketPackets.Rejected(dto), token);
+                    return new("Client110OptionCrystalRejected", "Invalid single option crystal selection");
+                }
                 command = new LocalClient110OptionLotteryCommand(
                     sequence,
                     TargetList: (byte)(dto.Argument0 >> 16),
@@ -199,7 +207,7 @@ public static partial class Client110GrowthModule
             {
                 await Client110MallGiftModule.ProjectBattlePass110Async(context, packet.Sequence, outcome.Account, passDefinition, token);
             }
-            return new("Client110OptionGrowthSucceeded");
+            return new(OptionGrowthSucceeded);
         }
     }
 
