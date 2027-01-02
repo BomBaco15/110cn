@@ -90,12 +90,13 @@ public static partial class Client110FestivalItemsModule
             [Client110FestivalItemsPackets.PurifyOpcode] = new Purify204Handler(prepareCraft),
             [Client110FestivalItemsPackets.AmplifyBookOpcode] = new AmplifyBook205Handler(prepareCraft),
             [Client110FestivalItemsPackets.TeleportOpcode] = new TeleportHandler(),
+            [Client110FestivalItemsPackets.PrivilegeTeleportOpcode] = new PrivilegeTeleportHandler(),
             [Client110FestivalItemsPackets.AuraTeleportOpcode] = new AuraTeleportHandler(),
             [Client110FestivalItemsPackets.BeadEnchantOpcode] = new BeadEnchantHandler(prepareCraft, quests, unlockSpecialChannelQuests),
             [Client110FestivalItemsPackets.ForgeOpcode] = new Forge430Handler(prepareCraft, quests, unlockSpecialChannelQuests),
             [Client110FestivalItemsPackets.ItemActionOpcode] = new ItemAction507Handler(
-                battlePass, quests, unlockSpecialChannelQuests, battlePassExpCatalog, backgroundCatalog, epicOptionCrystalHandler, prepareAvatarConversion, preparePetSkin, monsterCollectionCatalog, skinStorageEnabled, attendanceCatalog, prepareEpicDesign, ridingPotions),
-            [Client110FestivalItemsPackets.CashPackageOpenOpcode] = new CashPackage510Handler(catalog, commerce),
+                clock, battlePass, quests, unlockSpecialChannelQuests, battlePassExpCatalog, backgroundCatalog, epicOptionCrystalHandler, prepareAvatarConversion, preparePetSkin, monsterCollectionCatalog, skinStorageEnabled, attendanceCatalog, prepareEpicDesign, ridingPotions),
+            [Client110FestivalItemsPackets.CashPackageOpenOpcode] = new CashPackage510Handler(catalog, clock, commerce),
             [Client110FestivalItemsPackets.PetEvolutionOpcode] = new PetEvolution874Handler(preparePetEvolution),
             [Client110FestivalItemsPackets.EquipmentEmblemOpcode] = new EquipmentEmblemHandler(quests, unlockSpecialChannelQuests),
             [Client110FestivalItemsPackets.EquipmentSocketOpcode] = new EquipmentSocketHandler(quests, unlockSpecialChannelQuests),
@@ -237,27 +238,30 @@ public static partial class Client110FestivalItemsModule
         bool showDaphne = inTown && currentAssets is not null && catalog.DaphneEnabled && daphne?.Available == true;
         if (showDaphne)
             activeEventIds = activeEventIds.Add(Client110DaphneStore.EventId);
-        // Include all verified 110CN open_event flags so EventManager::isOpenEvent unlocks
-        // all raid/legion/special channels 24x7 without open-day time restrictions.
+        // Include all verified 110CN open_event flags permitted by the active content phase so EventManager::isOpenEvent unlocks
+        // allowed raid/legion/special channels 24x7 without exposing higher-phase channels/events early.
         var endgameEvents = Client110FestivalItemsPackets.AlwaysOpenEndgameEventIds;
         var combinedEventIds = new List<ushort>(activeEventIds.Length + endgameEvents.Length + 1);
         var seenEventIds = new HashSet<ushort>();
         for (int i = 0; i < activeEventIds.Length; i++)
-            if (seenEventIds.Add(activeEventIds[i])) combinedEventIds.Add(activeEventIds[i]);
+            if (LocalContentPhaseRules.IsEventAllowed(catalog.ContentPhase, activeEventIds[i]) && seenEventIds.Add(activeEventIds[i]))
+                combinedEventIds.Add(activeEventIds[i]);
         foreach (ushort endgameEventId in endgameEvents)
-            if (seenEventIds.Add(endgameEventId)) combinedEventIds.Add(endgameEventId);
-        if (battlePassEndsAt is > 0)
+            if (LocalContentPhaseRules.IsEventAllowed(catalog.ContentPhase, endgameEventId) && seenEventIds.Add(endgameEventId))
+                combinedEventIds.Add(endgameEventId);
+        if (battlePassEndsAt is > 0 && LocalContentPhaseRules.IsEventAllowed(catalog.ContentPhase, Client110FestivalItemsPackets.BattlePassEventId))
         {
             if (seenEventIds.Add(Client110FestivalItemsPackets.BattlePassEventId))
                 combinedEventIds.Add(Client110FestivalItemsPackets.BattlePassEventId);
-            if (seenEventIds.Add(Client110AttendanceEventPackets.BattlePassCalendarEventId))
+            if (LocalContentPhaseRules.IsEventAllowed(catalog.ContentPhase, Client110AttendanceEventPackets.BattlePassCalendarEventId)
+                && seenEventIds.Add(Client110AttendanceEventPackets.BattlePassCalendarEventId))
                 combinedEventIds.Add(Client110AttendanceEventPackets.BattlePassCalendarEventId);
         }
         if (combinedEventIds.Count > 0)
         {
             await SendNoticeAsync(context, Client110FestivalItemsPackets.EventVisibilityOpcode, packet.Sequence,
                 Client110FestivalItemsPackets.EventVisibility108(
-                    combinedEventIds,
+                    Client110FateTown.OpenEventIds(combinedEventIds, context.Client110Fate),
                     battlePassEndsAt,
                     dailyAttendanceDoubleDaysMmdd: Client110FestivalItemsPackets.UpcomingSundayMmdd(now),
                     seriaShopYear: showSeria ? now.ToOffset(TimeSpan.FromHours(8)).Year : null),
@@ -315,7 +319,7 @@ public static partial class Client110FestivalItemsModule
 
     // ======================== C510 春节/点券大礼包开启 ========================
 
-    private sealed class CashPackage510Handler(Client110FestivalCatalog catalog, ILocalCommerceCatalog? commerce = null) : IFrameHandler
+    private sealed class CashPackage510Handler(Client110FestivalCatalog catalog, Func<DateTimeOffset> clock, ILocalCommerceCatalog? commerce = null) : IFrameHandler
     {
         private static bool HasResolvedPackage(ILocalCommerceCatalog? commerce, uint templateId)
         {
@@ -404,6 +408,7 @@ public static partial class Client110FestivalItemsModule
                     Client110FestivalItemsPackets.Rejected3B(error), token);
                 await SendNoticeAsync(context, LocalServerNoticePackets.Opcode, packet.Sequence,
                     LocalServerNoticePackets.Announcement(notice), token);
+                await Client110ItemUsage.AfterGiftAsync(context, packet.Sequence, outcome, clock(), token);
                 return new("Client110CashPackage" + outcome.Result, outcome.Reason);
             }
 
@@ -455,6 +460,7 @@ public static partial class Client110FestivalItemsModule
                     LocalEpicBookPackets.Snapshot(assets.EpicPieces), token);
             }
 
+            await Client110ItemUsage.AfterGiftAsync(context, packet.Sequence, outcome, clock(), token);
             return new("Client110CashPackage" + outcome.Result);
         }
     }

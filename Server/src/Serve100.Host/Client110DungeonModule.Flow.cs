@@ -209,7 +209,8 @@ public static partial class Client110DungeonModule
                         await SendNoticeAsync(context, LocalServerNoticePackets.Opcode, packet.Sequence,
                             LocalServerNoticePackets.Announcement($"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"), token);
                     }
-                    if (outcome.Rejection == LocalDungeonRejection.Client110DifficultyLocked && !string.IsNullOrWhiteSpace(outcome.Reason))
+                    if (outcome.Rejection is LocalDungeonRejection.Client110DifficultyLocked or LocalDungeonRejection.ContentPhaseLocked
+                        && !string.IsNullOrWhiteSpace(outcome.Reason))
                         await SendNoticeAsync(context, LocalServerNoticePackets.Opcode, packet.Sequence,
                             LocalServerNoticePackets.Announcement(outcome.Reason), token);
                     if (outcome.Rejection == LocalDungeonRejection.Client110FameUnavailable)
@@ -339,6 +340,8 @@ public static partial class Client110DungeonModule
                     }
                     foreach (var dead in outcome.Run.DeadPassiveObjects.Where(row => row.X == scene.X && row.Y == scene.Y).OrderBy(row => row.Code))
                     {
+                        if (scene.GrandineStonePer10000 > 0 && LocalDungeonCombatRules.IsGrandineStoneCode(dead.Code))
+                            continue; // N29 owns the building attachments, never duplicate them via N38.
                         var passiveDrops = outcome.Run.GroundDrops.Values
                             .Where(drop => drop.MonsterActor == dead.Code && drop.RoomX == scene.X && drop.RoomY == scene.Y)
                             .OrderBy(drop => drop.SceneSlot)
@@ -490,8 +493,11 @@ public static partial class Client110DungeonModule
         await SendNoticeAsync(context, 2, sequence, LocalActorProjection.Mode1(context, actor), token);
         // P0-1: Native 110CN N2 Mode1 clears & destroys all 38 worn slots and resets rune/talisman bindings.
         // Immediately restore all committed ordinary + special worn slots (avatar/pet/artifact/rune) before N28/N29.
+        var wornAssets = ResolveEntryAssets(outcome, context);
         await Client110AssetsSkillsModule.ProjectAllWorn188Async(
-            context, sequence, selected, ResolveEntryAssets(outcome, context), token);
+            context, sequence, selected, wornAssets, token);
+        await LocalBuffRegistrationModule.RestoreEntry110Async(context, sequence, outcome.Account, wornAssets, token);
+        await Client110GuildHallModule.ProjectDungeonGuildBuffsAsync(context, selected, sequence, token);
         if (definition.Tournament is not null)
         {
             await SendNoticeAsync(context, 372, sequence, LocalTournamentModule.Information(outcome.Run), token);

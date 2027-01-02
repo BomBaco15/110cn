@@ -136,6 +136,12 @@
       "enabled": true
     },
     {
+      "eventId": 2528,
+      "code": "guild_festival_2528",
+      "name": "公会庆典活动(希曼·斯特拉/跳舞/合作石头剪刀布/公会地下城特别任务)",
+      "enabled": true
+    },
+    {
       "eventId": 2677,
       "code": "labor_2023_guilty_gear",
       "name": "2023耕耘罪恶装备大乱斗活动",
@@ -199,7 +205,7 @@
       "eventId": 521,
       "code": "seria-special-shop",
       "name": "赛丽亚的特别商店",
-      "enabled": true
+      "enabled": false
     },
     {
       "eventId": 4171,

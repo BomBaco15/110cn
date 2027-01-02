@@ -17,6 +17,8 @@ public sealed class ServerOptions
     public bool CloudDirectEnabled {get;set;}
     public bool Client110BridgeEnabled { get; set; }
     public bool Client110StrictEndgameGates { get; set; }
+    /// <summary>独立启用 110 军团本（伊斯/回廊/幽暗岛）、巴卡妮与巴卡尔团本的每周入场与奖励次数限制，而不强制 4 人开团或前置任务。</summary>
+    public bool Client110EnforceEndgameQuotas { get; set; }
     public bool Client110BakalTestCardCompletionEnabled { get; set; }
     /// <summary>Compatibility switch for the native, server-timed Bakal ending; no client completion patch is required.</summary>
     public bool Client110BakalEventDrivenEndingEnabled { get; set; }
@@ -69,7 +71,7 @@ public sealed class ServerOptions
         if(Client110BridgeEnabled)
         {
             foreach(var town in LocalChannelCatalog.Client110TownChannels)
-                if(town.Id!=LocalChannelCatalog.TownId)
+                if(town.Id!=LocalChannelCatalog.TownId&&town.Id!=LocalChannelCatalog.HigherSeonId)
                     AdditionalGameChannels.TryAdd(town.Id,GamePort==0?0:town.Port);
         }
         foreach(var channel in LocalChannelCatalog.PublishedLobbies(includeSpecialLobbies,includeRaids,includeClient110:Client110BridgeEnabled))

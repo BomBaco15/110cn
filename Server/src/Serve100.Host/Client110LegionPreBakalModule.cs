@@ -146,7 +146,10 @@ public static partial class Client110LegionPreBakalModule
         Func<RouteContext, ushort, uint, CancellationToken, ValueTask>? onContentCleared = null,
         Client110ClearRewardCatalog? clearRewards = null,
         IClient110DumplingHouseStore? dumplings = null,
-        LocalPartyDungeonCoordinator? partyDungeons = null)
+        LocalPartyDungeonCoordinator? partyDungeons = null,
+        bool enforceWeeklyQuotas = false,
+        IClient110AdvancedDungeonStore? weeklyStore = null,
+        LocalContentPhase contentPhase = LocalContentPhase.Cap110Full)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -158,17 +161,19 @@ public static partial class Client110LegionPreBakalModule
             itemTemplates,
             clock ?? (() => DateTimeOffset.UtcNow),
             prepareItems,
-            MergeOpenEventIds(extraOpenEventIds),
+            MergeOpenEventIds(extraOpenEventIds, contentPhase),
             parties,
             Math.Max(0, preBakalStartCountdownMs),
             battlePass,
-            onContentCleared, dumplings) { ClearRewards = clearRewards, PartyDungeons = partyDungeons };
+            onContentCleared, dumplings,
+            enforceWeeklyQuotas: enforceWeeklyQuotas,
+            weeklyStore: weeklyStore) { ClearRewards = clearRewards, PartyDungeons = partyDungeons };
 
         if (parties is not null) parties.ReadLegionProgress = runtime.ReadPartyProgress;
         return BuildRoutes(inner, runtime);
     }
 
-    private static ImmutableArray<ushort> MergeOpenEventIds(IReadOnlyList<ushort>? extraOpenEventIds)
+    private static ImmutableArray<ushort> MergeOpenEventIds(IReadOnlyList<ushort>? extraOpenEventIds, LocalContentPhase contentPhase = LocalContentPhase.Cap110Full)
     {
         var seen = new HashSet<ushort>();
         var list = ImmutableArray.CreateBuilder<ushort>();
@@ -177,13 +182,13 @@ public static partial class Client110LegionPreBakalModule
             for (int i = 0; i < extraOpenEventIds.Count; i++)
             {
                 ushort id = extraOpenEventIds[i];
-                if (id != 0 && seen.Add(id))
+                if (id != 0 && LocalContentPhaseRules.IsEventAllowed(contentPhase, id) && seen.Add(id))
                     list.Add(id);
             }
         }
         foreach (ushort id in Client110FestivalItemsPackets.AlwaysOpenEndgameEventIds)
         {
-            if (id != 0 && seen.Add(id))
+            if (id != 0 && LocalContentPhaseRules.IsEventAllowed(contentPhase, id) && seen.Add(id))
                 list.Add(id);
         }
         return list.ToImmutable();

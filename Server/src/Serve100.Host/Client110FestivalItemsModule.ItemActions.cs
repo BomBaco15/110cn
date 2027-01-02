@@ -12,6 +12,7 @@ public static partial class Client110FestivalItemsModule
     // ======================== C507 万能道具动作 ========================
 
     private sealed class ItemAction507Handler(
+        Func<DateTimeOffset> clock,
         Func<LocalBattlePassDefinition?>? battlePass = null,
         ILocalQuestCatalog? quests = null,
         bool unlockSpecialChannelQuests = false,
@@ -364,7 +365,7 @@ public static partial class Client110FestivalItemsModule
             return await HandleBackgroundAsync(dto, sequence, context, token);
         }
 
-        private static async ValueTask<RouteResult> HandleFatigueAsync(
+        private async ValueTask<RouteResult> HandleFatigueAsync(
             LocalQuestTicketDto dto, ushort sequence, RouteContext context, CancellationToken token)
         {
             if (dto.List != 0)
@@ -394,6 +395,11 @@ public static partial class Client110FestivalItemsModule
             }
 
             await SendAllAsync(context, sequence, bodies, token);
+            if (outcome.Account.Selected?.Gameplay.FatigueItemUses is { Count: > 0 } uses
+                && (outcome.Result is LocalFatigueItemStatus.Used or LocalFatigueItemStatus.Replay
+                    || (outcome.Result == LocalFatigueItemStatus.Rejected
+                        && outcome.Diagnostic?.ItemKeyId is { } id && uses.ContainsKey(id))))
+                await Client110ItemUsage.SendAsync(context, sequence, outcome.Account, clock(), false, token);
             await context.RecordResultAsync("Client110FatigueItem" + outcome.Result, JsonSerializer.Serialize(new
             {
                 dto.Slot,
@@ -585,7 +591,7 @@ public static partial class Client110FestivalItemsModule
             return new("Client110BattlePassExperienceItem" + outcome.Result, outcome.Reason);
         }
 
-        private static async ValueTask<RouteResult> HandleOneShotEquipmentBoxAsync(
+        private async ValueTask<RouteResult> HandleOneShotEquipmentBoxAsync(
             LocalQuestTicketDto dto, ushort sequence, RouteContext context, CancellationToken token)
         {
             if (dto.List != 0)
@@ -624,6 +630,7 @@ public static partial class Client110FestivalItemsModule
                     await Client110MallGiftModule.ProjectPremiumContractsAsync(context, sequence, assets.Premium, DateTimeOffset.UtcNow, includeZeroCharSlots: false, token);
             }
 
+            await Client110ItemUsage.AfterGiftAsync(context, sequence, outcome, clock(), token);
             return new("Client110OneShotBox" + outcome.Result, outcome.Reason);
         }
 
@@ -894,6 +901,60 @@ public static partial class Client110FestivalItemsModule
             await SendAllAsync(context, packet.Sequence, bodies, token);
             return new("Client110Teleport" + outcome.Result, outcome.Reason);
         }
+    }
+
+    // ======================== C394 特权瞬移 (12B -> 2B ACK394 + 110CN N23/N24) ========================
+
+    private sealed class PrivilegeTeleportHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            const ushort opcode = Client110FestivalItemsPackets.PrivilegeTeleportOpcode;
+            (uint Town, byte Area, ushort X, ushort Y) request;
+            try
+            {
+                request = Client110FestivalItemsPackets.ReadPrivilegeTeleport(packet.Body);
+            }
+            catch (ProtocolException ex)
+            {
+                await SendAckAsync(context, opcode, packet.Sequence, Client110FestivalItemsPackets.PrivilegeTeleportAck(false), token);
+                await context.RecordResultAsync("Client110PrivilegeTeleportRejected", ex.Message);
+                return new("Client110PrivilegeTeleportRejected", ex.Message);
+            }
+
+            var command = new LocalTeleportCommand(packet.Sequence, 0, 0, 0, request.Town, request.Area, request.X, request.Y)
+            {
+                FromPrivilege = true
+            };
+            var effect = await context.Session.SubmitAsync(command, token);
+            var outcome = effect.Outcome as LocalTeleportOutcome
+                ?? throw new ProtocolException("Privilege teleport owner omitted its result");
+            if (outcome.Result == LocalTeleportStatus.LeaseLost)
+                throw new ProtocolException("Privilege teleport account lease lost");
+
+            bool success = outcome.Result is LocalTeleportStatus.Used or LocalTeleportStatus.Replay;
+            await SendFreeTeleportAsync(context, packet.Sequence, opcode, Client110FestivalItemsPackets.PrivilegeTeleportAck(success),
+                success ? outcome.Account.Selected : null, token);
+            string status = "Client110PrivilegeTeleport" + outcome.Result;
+            await context.RecordResultAsync(status, JsonSerializer.Serialize(new
+            {
+                request.Town, request.Area, request.X, request.Y, outcome.Reason, Revision = outcome.Account.Selected?.Revision
+            }));
+            return new(status, outcome.Reason);
+        }
+    }
+
+    private static async ValueTask SendFreeTeleportAsync(RouteContext context, ushort sequence, ushort opcode, byte[] ackBody,
+        LocalCharacter? character, CancellationToken token)
+    {
+        var bodies = new List<(byte Class, ushort Opcode, byte[] Body)> { (1, opcode, ackBody) };
+        if (character is not null)
+        {
+            var actor = LocalEntryModule.View(character);
+            bodies.Add((0, 23, Client110EntryPackets.Area(actor)));
+            bodies.Add((0, 24, Client110EntryPackets.Town(actor)));
+        }
+        await SendAllAsync(context, sequence, bodies, token);
     }
 
     // ======================== C462 光环移动 (18B -> 1B ACK462 成 + 110CN N23/N24 / 7B ACK462 败) ========================

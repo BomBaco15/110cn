@@ -329,7 +329,10 @@ internal static class Client110GameplayRoutes
                 partyDungeons: services.GetService<LocalPartyDungeonCoordinator>(),
                 preBakalStartCountdownMs: 6000,
                 battlePass: battlePass110,
-                onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore),
+                onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore,
+                enforceWeeklyQuotas: bakalOptions110.EnforceWeeklyQuotas,
+                weeklyStore: services.GetService<IClient110AdvancedDungeonStore>(),
+                contentPhase: festival110?.ContentPhase ?? LocalContentPhase.Cap110Full),
             "Client110LegionPreBakal");
 
         // 8. Ruby Treasure, Weiyang, Oculus + 110CN M1 Advanced Dungeons (ch88) & M2 Noblesse Code (ch80)
@@ -356,7 +359,8 @@ internal static class Client110GameplayRoutes
                 equipmentPool: bakalOptions110.EquipmentRewards,
                 partyDungeons: services.GetService<LocalPartyDungeonCoordinator>(),
                 advancedStore: advStore110,
-                startCountdownMs: 3000),
+                startCountdownMs: 3000,
+                contentPhase: festival110?.ContentPhase ?? LocalContentPhase.Cap110Full),
             "Client110AdvancedDungeon");
         builder.ApplyAdapter(
             routes => Client110ElvenmereModule.Routes(
@@ -457,7 +461,11 @@ internal static class Client110GameplayRoutes
             quests110,
             commerce110,
             mallParts.EntryProjector,
-            festivalProjector,
+            async (packet, context, result, token) =>
+            {
+                await festivalProjector(packet, context, result, token);
+                await LocalFateModule.ProjectEntry110Async(packet, context, result, fate110, token);
+            },
             bakalCoordinator110,
             unlockSpecialChannelQuests110,
             guildLifecycle110,
@@ -558,7 +566,7 @@ internal static class Client110GameplayRoutes
         builder.AddRangeUnique(partyConnectArbitration110.Routes(), "Client110PartyConnectArbitration");
 
         if (achievementStore is not null)
-            builder.WrapManyGame([Client110QuestPackets.TriggerOpcode, LocalQuestTicketPackets.UseOpcode, 26, 30, 133],
+            builder.WrapManyGame([Client110QuestPackets.TriggerOpcode, LocalQuestTicketPackets.UseOpcode, 26, 30, 39, 46, 133],
                 Client110AchievementModule.AfterTownProgress);
         if (returnCatalog is not null)
             builder.WrapManyGame([19, 23, 26, 29, 35, 36, 46, 133, 507, 1421, 1418,
@@ -578,11 +586,9 @@ internal static class Client110GameplayRoutes
                 (packet, context, token) => Client110DumplingMissionModule.HandleAsync(packet, context, token,
                     Client110DumplingHouseModule.BuildNativeInfo)), "Client110DumplingHouse");
         builder.WrapManyGame([680, 681], inner => new Client110DuskyEventModule(inner));
-        var builtRoutes = builder.Build();
-        // 110CN 命运的抉择Ⅱ(4171)：复用 LocalFateModule（事件/营地/副本节点/返回）外层拦截，
-        // 仅在活动状态激活时接管，其余请求原样交给 110CN 已建好的路由表。
         if (fate110 is not null)
-            builtRoutes = LocalFateModule.Routes(builtRoutes, fate110, commerceConcrete110?.BattlePassSchedule).ToArray();
+            LocalFateModule.Apply110(builder, fate110);
+        var builtRoutes = builder.Build();
         IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> finalRoutes = quests110 is not null && commerceConcrete110 is not null
             ? Client110QuestTicketProjection.Routes(builtRoutes, quests110, commerceConcrete110.FindPreparedQuestTicket)
             : builtRoutes;

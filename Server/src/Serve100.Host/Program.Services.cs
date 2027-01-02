@@ -94,6 +94,7 @@ public static partial class Program
                 typeof(ILocalGuildGrowthStore),
                 typeof(ILocalGuildDungeonStore),
                 typeof(ILocalGuildPartyDungeonStore),
+                typeof(IClient110WeeklyReceiptStore),
             })
                 builder.Services.AddSingleton(storeContract,sp=>sp.GetRequiredService<MySqlStateStore>());
         }
@@ -139,8 +140,10 @@ public static partial class Program
         builder.Services.AddSingleton(sp=>Client110AccountFlagResources.Read(sp.GetService<PvfResourceProvider>()));
         if (bridge110 && gameplay.LocalAccountEnabled)
         {
+            var activeContentPhase = gameplay.ResolvedContentPhase();
             builder.Services.AddSingleton(_ => Client110FestivalCatalog.LoadFromDirectory(
-                Path.Combine(AppContext.BaseDirectory, "Data", "110CN")));
+                Path.Combine(AppContext.BaseDirectory, "Data", "110CN"))
+                .ForContentPhase(activeContentPhase));
             builder.Services.AddSingleton<IClient110DumplingHouseStore>(sp=>sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110DumplingMissionStore>(sp=>sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton(sp=>Client110DumplingMissionSupport.Load(sp.GetRequiredService<PvfResourceProvider>(),
@@ -203,6 +206,8 @@ public static partial class Program
                 ? resources : null;
             return new Client110BakalRaidOptions(
                 StrictGates:options.Client110StrictEndgameGates,
+                EnforceWeeklyQuotas:options.Client110StrictEndgameGates||options.Client110EnforceEndgameQuotas,
+                WeeklyStore:sp.GetService<IClient110AdvancedDungeonStore>(),
                 CustomRewardPool:bakal.BasicFlipRewardPool.Concat(bakal.SpecialFlipRewardPool).Append(bakal.HardModeBonusRewardItemId).ToArray(),
                 ItemTemplates:sp.GetService<ILocalItemTemplates>(),
                 PrepareItems:pvf is null ? null : ids => _ = pvf.Prepare(ids),
@@ -263,7 +268,7 @@ public static partial class Program
             builder.Services.AddSingleton(sp=>new LocalPvfCharacterRenameCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             builder.Services.AddSingleton(sp=>new LocalSkillCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             builder.Services.AddSingleton<ILocalSkillCatalog>(sp=>sp.GetRequiredService<LocalSkillCatalog>());
-            builder.Services.AddSingleton(sp=>new LocalProgressionCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+            builder.Services.AddSingleton(sp=>new LocalProgressionCatalog(sp.GetRequiredService<PvfResourceProvider>(),gameplay.ResolvedMaxLevelCap(bridge110)));
             builder.Services.AddSingleton<ILocalProgressionCatalog>(sp=>sp.GetRequiredService<LocalProgressionCatalog>());
             builder.Services.AddSingleton(sp=>new LocalExpertJobCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             builder.Services.AddSingleton<ILocalExpertJobCatalog>(sp=>sp.GetRequiredService<LocalExpertJobCatalog>());
@@ -271,6 +276,7 @@ public static partial class Program
                 gameplay.ExperienceMultiplier,sp.GetRequiredService<ILocalExpertJobCatalog>())
                 {
                     GuideFameCatalog=bridge110?sp.GetRequiredService<Client110FameCatalog>():null,
+                    Client110Fate=bridge110?sp.GetRequiredService<ILocalFateCatalog>():null,
                     GuideGrowthCatalog=bridge110?sp.GetRequiredService<ILocalClient110GrowthCatalog>():null
                 });
             builder.Services.AddSingleton<ILocalQuestCatalog>(sp=>sp.GetRequiredService<LocalQuestCatalog>());
@@ -542,13 +548,15 @@ public static partial class Program
             builder.Services.AddSingleton(_=>new LocalPlayerConnections(options.MaximumConnections));
             if (bridge110 && DamageFeed.DirectoryPath() is not null)
                 builder.Services.AddHostedService<DungeonDamageService>();
-            var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeSpecialLobbies:true,includeRaids:gameplay.RaidLobbiesEnabled,includeClient110:bridge110);
+            var contentPhase=bridge110?gameplay.ResolvedContentPhase():LocalContentPhase.Cap110Full;
+            var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeSpecialLobbies:true,includeRaids:gameplay.RaidLobbiesEnabled,includeClient110:bridge110,contentPhase:contentPhase);
             builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),channels.ChannelScript,
                 ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),raidLobbies:gameplay.RaidLobbiesEnabled,
                 adventureDirectory:sp.GetRequiredService<LocalAdventureDirectory>(),
                 aradConquest:sp.GetRequiredService<LocalAradConquestCatalog>(),
                 client110AutoResumeOrdinaryDungeon:options.Client110AutoResumeOrdinaryDungeon,
-                relaxedClient110Channels:bridge110&&!options.Client110StrictEndgameGates));
+                relaxedClient110Channels:bridge110&&!options.Client110StrictEndgameGates,
+                contentPhase:contentPhase));
             builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>(),sp.GetRequiredService<ILocalOculusCatalog>(),
                 dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null,
                 maximumConnections:options.MaximumConnections,raids:sp.GetService<LocalBlackExileModule>(),
@@ -617,7 +625,8 @@ public static partial class Program
             specialMaterialItems:sp.GetRequiredService<ILocalItemTemplates>().Get,
             weiyang:gameplay.ClientDelegatedCombatEnabled?new(
                 sp.GetRequiredService<ILocalWeiyangDungeonCatalog>(),sp.GetRequiredService<ILocalWeiyangRuntimeCatalog>(),
-                sp.GetRequiredService<ILocalWeiyangOddCatalog>(),sp.GetRequiredService<ILocalWeiyangAssetCatalog>()):null));
+                sp.GetRequiredService<ILocalWeiyangOddCatalog>(),sp.GetRequiredService<ILocalWeiyangAssetCatalog>()):null,
+            contentPhase:bridge110?gameplay.ResolvedContentPhase():LocalContentPhase.Cap110Full));
         if(gameplay.LocalAccountEnabled)
         {
             builder.Services.AddSingleton(sp=>new LocalEvildomWarCoordinator(sp.GetRequiredService<LocalPartyWorld>(),
@@ -666,7 +675,7 @@ public static partial class Program
             nativeTownProfile140:!bridge110&&gameplay.NativeTownProfile140,cloudAdmission:cloudAdmission,socialTownPresence:!bridge110&&gameplay.LocalAccountEnabled,
             partyWorld:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPartyWorld>():null,
             partyDungeons:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPartyDungeonCoordinator>():null,
-            evildomWar:!bridge110&&gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalEvildomWarHost>():null,
+            evildomWar:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalEvildomWarHost>():null,
             evildomChallenge:!bridge110&&gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalEvildomChallengeHost>():null,
             raids:sp.GetService<LocalBlackExileModule>(),cloudDirectAdmission:cloudDirectAdmission,
             playerConnections:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPlayerConnections>():null,
@@ -675,6 +684,7 @@ public static partial class Program
             aradConquest:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalAradConquestService>():null,
             client110DirectAdmission:sp.GetService<Client110DirectAdmission>(),
             client110AvatarActions:bridge110&&gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalUniqueAvatarActionCatalog>():null,
+            client110Fate:bridge110&&gameplay.LocalAccountEnabled?sp.GetRequiredService<ILocalFateCatalog>():null,
             bakalRaid:bridge110?sp.GetService<Client110BakalRaidModule.Client110BakalRaidCoordinator>():null));
         builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
             sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
@@ -747,7 +757,11 @@ public static partial class Program
              client110Supplemental:BindClient110BridgeGlobals(sp,bridge110,options.Client110StrictEndgameGates)));
         if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
         if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService,LocalAuctionExpiryService>();
-        if(gameplay.LocalAccountEnabled)builder.Services.AddHostedService<OfflineReceiptArchiveService>();
+        if(gameplay.LocalAccountEnabled)
+        {
+            builder.Services.AddHostedService<OfflineReceiptArchiveService>();
+            builder.Services.AddHostedService<IdleStorageCacheService>();
+        }
     }
 
     private static bool CanCompleteHardSiroco(IServiceProvider sp)

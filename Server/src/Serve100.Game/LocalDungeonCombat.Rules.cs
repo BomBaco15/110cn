@@ -841,7 +841,7 @@ public static partial class LocalDungeonCombatRules
     public static bool IsLateSettlementSpawnCleanup(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonDeathCommand report)
     {
         if(!run.DungeonCleared||report.GmAuthorized||!BodyMatches(report)||report.ReportedOwnerKey!=ushort.MaxValue
-            ||report.ActorKey is 0 or >=ushort.MaxValue||IsSettlementAltar(run,room,report.ActorKey))return false;
+            ||report.ActorKey is 0 or >=ushort.MaxValue||IsSettlementPassive(run,room,report.ActorKey))return false;
         // 盖波加 F4 3/4 阶段通关后 Final_ClearDummy(109015736)/吉赛尔(109015883) 会在 100ms 后跨面自毁上报，静默忽略不打断胜利演出。
         if(IsGaeBolgPhase4Dungeon(run.Definition)
             &&run.Definition!.Rooms.FirstOrDefault(r=>r.X==run.Definition.BossX&&r.Y==run.Definition.BossY) is {} gbBossRoom)
@@ -976,9 +976,22 @@ public static partial class LocalDungeonCombatRules
         }
         return false;
     }
-    // A local compatibility policy, not proof of the native client's death cause:
-    // uncredited ordinary/dummy objects may finish only an already defeated boss room.
-    // Every non-dummy boss must have an earlier attributed permanent death receipt.
+    // 探索丛林 53371.act 以战斗领主 61103 退场触发电影 14745。
+    // 末尾的剧情版伊莎杜拉只参与演出，清理四个求知者时无需等待其死亡。
+    internal static bool RequiresCleanupBoss(LocalDungeonDefinition definition,LocalDungeonRoom room,int index,int cleanupIndex)
+    {
+        if(room.Monsters[index] is not {Type:3,Dummy:false})return false;
+        bool jungleActor=index==8&&cleanupIndex is >=0 and <4
+            &&definition is {Id:22,MazeIndex:1,BossX:0,BossY:0,Client110RelaxedStory:true}
+            &&definition.QuestConnections.SetEquals([3199])
+            &&room is {MapId:53371,X:0,Y:0,Monsters.Length:9}
+            &&room.Monsters[cleanupIndex] is {Code:109014990,Type:0,BlocksRoom:true,Dummy:false,AiScriptIndex:null}
+            &&room.Monsters[4] is {Code:61103,Type:3,BlocksRoom:true,Dummy:false,AiScriptIndex:null}
+            &&room.Monsters[index] is {Code:109015630,BlocksRoom:false,AiScriptIndex:null};
+        return !jungleActor;
+    }
+
+    // 清场依赖本局已提交的战斗领主死亡收据，提交和回读共用同一判定。
     public static ushort CommittedCleanupBoss(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalDungeonState run,LocalDungeonRoom room,long beforeRevision=long.MaxValue,ushort cleanupActor=0,
         LocalDungeonDeathCommand? endingReport=null)
@@ -1069,10 +1082,10 @@ public static partial class LocalDungeonCombatRules
         }
         for(int i=0;i<room.Monsters.Length;i++)
         {
-            if(room.Monsters[i].Type!=3||room.Monsters[i].Dummy)continue;
+            if(!RequiresCleanupBoss(definition,room,i,cleanupIndex))continue;
             ushort boss=checked((ushort)(first+i));
             // The uncredited object itself may be a boss removed by the ending
-            // movie; every other non-dummy boss still needs an earlier receipt.
+            // movie. Every required boss must have an earlier receipt.
             if(boss==cleanupActor)continue;
             if(!run.DeadActors.Contains(boss)||!assets.Receipts.TryGetValue(DeathKey(run,room,boss),out var receipt)
                 ||receipt.Revision>=beforeRevision)
